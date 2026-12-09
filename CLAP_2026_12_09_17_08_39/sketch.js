@@ -85,7 +85,7 @@ async function startClapTracking() {
     });
 
     s.button.hide();
-    s.status.elt.textContent = "Ready. Start with your hands apart, then clap.";
+    s.status.elt.textContent = "Lets get the blood flowing. Start with your hands apart, then clap. Or find a buddy and High-five";
   } catch (error) {
     if (stream) stream.getTracks().forEach(track => track.stop());
     if (s.micSource) s.micSource.disconnect();
