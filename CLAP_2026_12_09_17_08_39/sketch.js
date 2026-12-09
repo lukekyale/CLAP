@@ -33,6 +33,8 @@ function setup() {
   createCanvas(640, 480);
   pixelDensity(1);
 
+  document.documentElement.style.backgroundColor = "white";
+
   clapTracker.button = createButton("Start camera + mic");
   clapTracker.button.mousePressed(startClapTracking);
   clapTracker.status = createP("Press Start to begin.");
@@ -85,7 +87,8 @@ async function startClapTracking() {
     });
 
     s.button.hide();
-    s.status.elt.textContent = "LETS GET THE BLOOD FLOWING. START WITH YOUR HANDS APART ON CAMERA, AND THEN CLAP.";
+    s.status.elt.textContent =
+      "LETS GET THE BLOOD FLOWING. START WITH YOUR HANDS APART ON CAMERA, AND THEN CLAP.";
   } catch (error) {
     if (stream) stream.getTracks().forEach(track => track.stop());
     if (s.micSource) s.micSource.disconnect();
@@ -223,13 +226,19 @@ function triggerClapRipple(now) {
     true
   );
 
+  const clapHue = random(360);
+
+  // This CSS color matches the outer ring's HSB color at full opacity.
+  document.documentElement.style.backgroundColor =
+    `hsl(${clapHue}, 100%, 57.5%)`;
+
   s.ripples.push({
     x: s.closing.x,
     y: s.closing.y,
     time: now,
     strength: constrain(clapPeak * 8, 2, 6),
     maxDiameter,
-    hue: random(360)
+    hue: clapHue
   });
 
   s.lastRippleAt = now;
