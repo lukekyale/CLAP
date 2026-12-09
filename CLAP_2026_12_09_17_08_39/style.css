@@ -1,9 +1,15 @@
+html {
+  min-height: 100%;
+  background-color: white;
+  transition: background-color 180ms ease-out;
+}
+
 body {
   width: min(61vw, 960px);
   margin: 20px auto;
-  background: white;
   color: #171717;
   font: 14px/1.4 Georgia, serif;
+  text-align: center;
 }
 
 canvas {
@@ -13,11 +19,13 @@ canvas {
 }
 
 p {
-  margin: 10px 0 0;
+  margin: 10px auto 0;
+  text-align: center;
 }
 
 button {
-  margin-top: 10px;
+  display: block;
+  margin: 10px auto 0;
   padding: 6px 10px;
   border: 1px solid #ccc;
   border-radius: 3px;
