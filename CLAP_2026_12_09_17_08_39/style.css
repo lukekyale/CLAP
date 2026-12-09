@@ -1,7 +1,45 @@
-html, body {
-  margin: 0;
-  padding: 0;
+html {
+  min-height: 100%;
+  background: white;
 }
+
+body {
+  box-sizing: border-box;
+  width: min(61vw, 960px);
+  margin: 20px auto;
+  padding: 5px;
+  border: 1px solid #ddd;
+  border-radius: 5px;
+  background: #fafafa;
+  color: #171717;
+  font: 14px/1.4 Georgia, serif;
+}
+
 canvas {
   display: block;
+  width: 100% !important;
+  height: auto !important;
+}
+
+p {
+  margin: 0;
+  padding: 10px 0 4px;
+}
+
+button {
+  margin-top: 10px;
+  padding: 6px 10px;
+  border: 1px solid #ccc;
+  border-radius: 3px;
+  background: white;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+@media (max-width: 700px) {
+  body {
+    width: calc(100% - 24px);
+    margin: 12px auto;
+  }
 }
