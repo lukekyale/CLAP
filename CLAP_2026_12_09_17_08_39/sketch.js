@@ -88,7 +88,7 @@ async function startClapTracking() {
 
     s.button.hide();
     s.status.elt.textContent =
-      "LETS GET THE BLOOD FLOWING. START WITH YOUR HANDS APART ON CAMERA, AND THEN CLAP.";
+      "LETS GET THE BLOOD FLOWING. START WITH YOUR HANDS APART ON CAMERA, AND THEN CLAP. OR GRAB A FRIEND AND HIGH FIVE";
   } catch (error) {
     if (stream) stream.getTracks().forEach(track => track.stop());
     if (s.micSource) s.micSource.disconnect();
