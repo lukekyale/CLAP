@@ -1,8 +1,9 @@
 const clapSettings = {
-  micThreshold: 0.06,
-  loudClapPeak: 0.65,
+  micThreshold: 0.025,
+  loudClapPeak: 0.20,
   minRingDiameter: 160,
   maxRingDiameter: 1350,
+  measurementMs: 80,
   pointMemoryMs: 200,
   matchWindowMs: 230,
   cooldownMs: 260,
@@ -24,18 +25,26 @@ const clapTracker = {
   apartAt: -Infinity,
   closing: null,
   sound: null,
-  previousPeak: 0,
+  previousLevel: 0,
   lastRippleAt: -Infinity,
-  ripples: []
+  ripples: [],
+  backgroundHue: null,
+  hasPersonMask: false,
+  maskCanvas: null,
+  maskContext: null,
+  maskPixels: null,
+  personCanvas: null,
+  personContext: null
 };
 
 function setup() {
   createCanvas(640, 480);
   pixelDensity(1);
 
-  clapTracker.button = createButton("Start camera + mic");
-  clapTracker.button.mousePressed(startClapTracking);
-  clapTracker.status = createP("Press Start to begin.");
+  const s = clapTracker;
+  s.button = createButton("Start camera + mic");
+  s.button.mousePressed(startClapTracking);
+  s.status = createP("Press Start to begin.");
 }
 
 async function startClapTracking() {
@@ -50,7 +59,11 @@ async function startClapTracking() {
 
     stream = await navigator.mediaDevices.getUserMedia({
       video: { width: { ideal: 640 }, height: { ideal: 480 } },
-      audio: true
+      audio: {
+        autoGainControl: false,
+        noiseSuppression: false,
+        echoCancellation: false
+      }
     });
 
     const video = document.createElement("video");
@@ -66,7 +79,7 @@ async function startClapTracking() {
     s.micSource.connect(s.analyser);
     s.samples = new Float32Array(s.analyser.fftSize);
 
-    s.status.elt.textContent = "Loading wrist and fingertip tracking…";
+    s.status.elt.textContent = "Loading hand and background tracking…";
 
     const cdn = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21";
     const { FilesetResolver, PoseLandmarker } =
@@ -81,14 +94,16 @@ async function startClapTracking() {
           "pose_landmarker_lite.task"
       },
       runningMode: "VIDEO",
-      numPoses: 1
+      numPoses: 1,
+      outputSegmentationMasks: true
     });
 
     s.button.hide();
-    s.status.elt.textContent = "Lets get the blood flowing. Start with your hands apart, then clap. Or find a buddy and High-five";
+    s.status.elt.textContent = "Ready. Start with your hands apart, then clap.";
   } catch (error) {
     if (stream) stream.getTracks().forEach(track => track.stop());
     if (s.micSource) s.micSource.disconnect();
+    s.micSource = null;
     s.video = null;
     s.button.elt.disabled = false;
     s.status.elt.textContent = "Couldn’t start. " + error.message;
@@ -101,17 +116,13 @@ function draw() {
   background(15);
 
   if (s.video && s.video.readyState >= 2) {
-    push();
-    translate(width, 0);
-    scale(-1, 1);
-    drawingContext.drawImage(s.video, 0, 0, width, height);
-    pop();
-
     if (s.pose) {
       readClapMicrophone(now);
       readClapPose(now);
       triggerClapRipple(now);
     }
+
+    drawClapCamera();
   }
 
   drawClapMarkers();
@@ -120,18 +131,33 @@ function draw() {
 
 function readClapMicrophone(now) {
   const s = clapTracker;
+  const settings = clapSettings;
   s.analyser.getFloatTimeDomainData(s.samples);
 
-  let peak = 0;
-  for (const sample of s.samples) {
-    peak = Math.max(peak, Math.abs(sample));
+  const blockSize = Math.max(1, Math.round(s.audio.sampleRate * 0.005));
+  let level = 0;
+
+  for (let end = s.samples.length; end >= blockSize; end -= blockSize) {
+    let energy = 0;
+
+    for (let i = end - blockSize; i < end; i++) {
+      energy += s.samples[i] * s.samples[i];
+    }
+
+    level = Math.max(level, Math.sqrt(energy / blockSize));
   }
 
-  if (peak >= clapSettings.micThreshold && peak > s.previousPeak * 1.35) {
-    s.sound = { time: now, peak };
+  if (s.sound && now - s.sound.time <= settings.measurementMs) {
+    s.sound.peak = Math.max(s.sound.peak, level);
+  } else if (
+    (!s.sound || now - s.sound.time > settings.matchWindowMs) &&
+    level >= settings.micThreshold &&
+    level > s.previousLevel * 1.35
+  ) {
+    s.sound = { time: now, peak: level };
   }
 
-  s.previousPeak = Math.max(peak, s.previousPeak * 0.75);
+  s.previousLevel = Math.max(level, s.previousLevel * 0.75);
 }
 
 function readClapPose(now) {
@@ -139,11 +165,19 @@ function readClapPose(now) {
   if (s.video.currentTime === s.lastVideoFrame) return;
   s.lastVideoFrame = s.video.currentTime;
 
-  const points = s.pose.detectForVideo(s.video, now).landmarks[0];
+  const result = s.pose.detectForVideo(s.video, now);
+  const personMask = result.segmentationMasks?.[0];
+
+  try {
+    updateClapPersonMask(personMask);
+  } finally {
+    personMask?.close();
+  }
+
+  const points = result.landmarks[0];
   s.hands = [];
   if (!points) return;
 
-  // MediaPipe pose landmarks for the wrists and index fingers.
   const left = readClapHand(points[15], points[19], 0, now);
   const right = readClapHand(points[16], points[20], 1, now);
   s.hands = [left, right].filter(Boolean);
@@ -162,12 +196,12 @@ function readClapPose(now) {
 
   if (gap > 0.8) {
     s.apartAt = now;
-    s.closing = null;
   } else if (gap < 0.5 && now - s.apartAt < 650) {
     s.closing = {
       ...clapMidpoint(left.center, right.center),
       time: now
     };
+    s.apartAt = -Infinity;
   }
 }
 
@@ -208,34 +242,110 @@ function clapMidpoint(a, b) {
 
 function triggerClapRipple(now) {
   const s = clapTracker;
+  const settings = clapSettings;
   if (!s.closing || !s.sound) return;
-  if (now - s.closing.time > clapSettings.matchWindowMs) return;
-  if (now - s.sound.time > clapSettings.matchWindowMs) return;
-  if (now - s.lastRippleAt < clapSettings.cooldownMs) return;
+
+  const soundAge = now - s.sound.time;
+  if (soundAge < settings.measurementMs) return;
+  if (soundAge > settings.matchWindowMs) return;
+  if (Math.abs(s.closing.time - s.sound.time) > settings.matchWindowMs) return;
+  if (now - s.lastRippleAt < settings.cooldownMs) return;
 
   const clapPeak = s.sound.peak;
   const maxDiameter = map(
     clapPeak,
-    clapSettings.micThreshold,
-    clapSettings.loudClapPeak,
-    clapSettings.minRingDiameter,
-    clapSettings.maxRingDiameter,
+    settings.micThreshold,
+    settings.loudClapPeak,
+    settings.minRingDiameter,
+    settings.maxRingDiameter,
     true
   );
+  const clapHue = random(360);
 
+  s.backgroundHue = clapHue;
   s.ripples.push({
     x: s.closing.x,
     y: s.closing.y,
     time: now,
-    strength: constrain(clapPeak * 8, 2, 6),
+    strength: constrain(clapPeak * 30, 2, 6),
     maxDiameter,
-    hue: random(360)
+    hue: clapHue
   });
 
   s.lastRippleAt = now;
-  s.apartAt = -Infinity;
   s.closing = null;
   s.sound = null;
+}
+
+function updateClapPersonMask(personMask) {
+  const s = clapTracker;
+  s.hasPersonMask = Boolean(personMask);
+  if (!personMask) return;
+
+  if (!s.maskCanvas) {
+    s.maskCanvas = document.createElement("canvas");
+    s.maskContext = s.maskCanvas.getContext("2d");
+  }
+
+  if (
+    !s.maskPixels ||
+    s.maskCanvas.width !== personMask.width ||
+    s.maskCanvas.height !== personMask.height
+  ) {
+    s.maskCanvas.width = personMask.width;
+    s.maskCanvas.height = personMask.height;
+    s.maskPixels = s.maskContext.createImageData(
+      personMask.width,
+      personMask.height
+    );
+  }
+
+  const confidence = personMask.getAsFloat32Array();
+  const pixels = s.maskPixels.data;
+
+  for (let i = 0; i < confidence.length; i++) {
+    const opacity = Math.max(0, Math.min(1, (confidence[i] - 0.35) / 0.35));
+    pixels[i * 4 + 3] = opacity * 255;
+  }
+
+  s.maskContext.putImageData(s.maskPixels, 0, 0);
+}
+
+function drawClapCamera() {
+  const s = clapTracker;
+  const ctx = drawingContext;
+  let cameraFrame = s.video;
+
+  if (s.backgroundHue !== null && s.hasPersonMask) {
+    if (!s.personCanvas) {
+      s.personCanvas = document.createElement("canvas");
+      s.personCanvas.width = width;
+      s.personCanvas.height = height;
+      s.personContext = s.personCanvas.getContext("2d");
+    }
+
+    const person = s.personContext;
+    person.clearRect(0, 0, width, height);
+    person.drawImage(s.video, 0, 0, width, height);
+
+    person.save();
+    person.globalCompositeOperation = "destination-in";
+    person.drawImage(s.maskCanvas, 0, 0, width, height);
+    person.restore();
+
+    ctx.save();
+    ctx.fillStyle = `hsl(${s.backgroundHue}, 70%, 28%)`;
+    ctx.fillRect(0, 0, width, height);
+    ctx.restore();
+
+    cameraFrame = s.personCanvas;
+  }
+
+  ctx.save();
+  ctx.translate(width, 0);
+  ctx.scale(-1, 1);
+  ctx.drawImage(cameraFrame, 0, 0, width, height);
+  ctx.restore();
 }
 
 function drawClapMarkers() {
