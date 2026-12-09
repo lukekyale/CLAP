@@ -37,7 +37,7 @@ function setup() {
 
   clapTracker.button = createButton("Start camera + mic");
   clapTracker.button.mousePressed(startClapTracking);
-  clapTracker.status = createP("Press Start to begin.");
+  clapTracker.status = createP("");
 }
 
 async function startClapTracking() {
